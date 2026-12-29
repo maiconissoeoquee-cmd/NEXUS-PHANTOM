@@ -46,4 +46,7 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.6.2")
     implementation("androidx.camera:camera-view:1.6.2")
     implementation("com.google.mlkit:face-detection:16.1.7")
+    implementation("com.google.android.filament:filament-android:1.82.0")
+    implementation("com.google.android.filament:gltfio-android:1.82.0")
+    implementation("com.google.android.filament:filament-utils-android:1.82.0")
 }

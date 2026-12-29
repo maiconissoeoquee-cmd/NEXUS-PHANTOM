@@ -1,6 +1,8 @@
 package com.nexus.phantom
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -12,6 +14,9 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
+import android.widget.Spinner
+import android.widget.ArrayAdapter
+import android.widget.AdapterView
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.camera.core.CameraSelector
@@ -32,13 +37,15 @@ import java.util.concurrent.Executors
 class MainActivity : ComponentActivity() {
     private lateinit var cameraPermissionLauncher: ActivityResultLauncher<String>
     private lateinit var audioPermissionLauncher: ActivityResultLauncher<String>
+    private lateinit var modelPickerLauncher: ActivityResultLauncher<Array<String>>
+    private val modelExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val voiceProcessor = PhantomVoiceProcessor()
     private val faceDetector: FaceDetector by lazy {
         val options = FaceDetectorOptions.Builder()
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
-            .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_NONE)
-            .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_NONE)
+            .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+            .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
             .enableTracking()
             .build()
         FaceDetection.getClient(options)
@@ -47,6 +54,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var previewContainer: LinearLayout
     private lateinit var previewView: PreviewView
     private lateinit var maskOverlay: FaceMaskOverlay
+    private lateinit var mask3DView: Phantom3DMaskView
+    private lateinit var profileSpinner: Spinner
     private lateinit var cameraStatus: TextView
     private lateinit var faceStatus: TextView
     private lateinit var voiceStatus: TextView
@@ -78,12 +87,26 @@ class MainActivity : ComponentActivity() {
                 voiceStatus.text = "PERMISSÃO DE MICROFONE NEGADA"
             }
         }
+        modelPickerLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                try {
+                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (_: SecurityException) {}
+                getSharedPreferences("nexus_phantom", MODE_PRIVATE)
+                    .edit().putString("mask_uri", uri.toString()).apply()
+                loadMaskFromUri(uri)
+            }
+        }
 
         buildInterface()
+        getSharedPreferences("nexus_phantom", MODE_PRIVATE).getString("mask_uri", null)?.let {
+            loadMaskFromUri(Uri.parse(it))
+        }
     }
 
     override fun onResume() {
         super.onResume()
+        if (::mask3DView.isInitialized) mask3DView.onHostResume()
         ensureCameraPermission()
     }
 
@@ -92,6 +115,7 @@ class MainActivity : ComponentActivity() {
         cameraProvider?.unbindAll()
         cameraProvider = null
         cameraStarting = false
+        if (::mask3DView.isInitialized) mask3DView.onHostPause()
         if (voiceProcessor.isRunning()) {
             voiceProcessor.stop()
             if (::voiceButton.isInitialized) voiceButton.text = "TESTAR VOZ"
@@ -101,8 +125,10 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         voiceProcessor.stop()
         cameraProvider?.unbindAll()
+        if (::mask3DView.isInitialized) mask3DView.release()
         faceDetector.close()
         cameraExecutor.shutdown()
+        modelExecutor.shutdown()
         super.onDestroy()
     }
 
@@ -149,12 +175,19 @@ class MainActivity : ComponentActivity() {
             implementationMode = PreviewView.ImplementationMode.PERFORMANCE
         }
         maskOverlay = FaceMaskOverlay(this)
+        mask3DView = Phantom3DMaskView(this)
         val previewFrame = android.widget.FrameLayout(this).apply {
+            clipChildren = true
+            clipToPadding = true
             addView(previewView, android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             ))
             addView(maskOverlay, android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+            addView(mask3DView, android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             ))
@@ -189,7 +222,11 @@ class MainActivity : ComponentActivity() {
         previewActions.addView(hidePreviewButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
             marginStart = dp(7)
         })
-        root.addView(previewActions, marginParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44), 0, 0, 0, dp(12)))
+        root.addView(previewActions, marginParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44), 0, 0, 0, dp(8)))
+        val importMaskButton = makeButton("IMPORTAR MÁSCARA 3D (.GLB)", false) {
+            modelPickerLauncher.launch(arrayOf("model/gltf-binary", "application/octet-stream"))
+        }
+        root.addView(importMaskButton, marginParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42), 0, 0, 0, dp(12)))
 
         val voicePanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -203,6 +240,28 @@ class MainActivity : ComponentActivity() {
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
         }
         voicePanel.addView(voiceTitle, matchWrap())
+        val profileLabel = TextView(this).apply {
+            text = "PERFIL DE VOZ"
+            textSize = 9f
+            setTextColor(Color.rgb(160, 170, 181))
+            typeface = Typeface.MONOSPACE
+        }
+        voicePanel.addView(profileLabel, marginParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(18), 0, dp(5), 0, 0))
+        profileSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf("PHANTOM", "CYBER", "OVERLORD")
+            )
+            setSelection(0)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    voiceProcessor.setProfile(listOf("PHANTOM", "CYBER", "OVERLORD")[position])
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+        }
+        voicePanel.addView(profileSpinner, marginParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42), 0, 0, 0, dp(5)))
 
         voiceStatus = TextView(this).apply {
             text = "VOZ ORIGINAL • EFEITO DESLIGADO"
@@ -306,9 +365,15 @@ class MainActivity : ComponentActivity() {
                             }
                             if (bestFace != null) {
                                 maskOverlay.updateFace(bestFace.boundingBox, sourceWidth, sourceHeight, true)
-                                faceStatus.text = "ROSTO DETECTADO • RASTREAMENTO ATIVO"
+                                mask3DView.updateFace(bestFace, sourceWidth, sourceHeight, true)
+                                faceStatus.text = if (mask3DView.hasModel()) {
+                                    "ROSTO DETECTADO • MÁSCARA 3D ATIVA"
+                                } else {
+                                    "ROSTO DETECTADO • RASTREAMENTO ATIVO"
+                                }
                             } else {
                                 maskOverlay.clearFace()
+                                mask3DView.clearFace()
                                 faceStatus.text = "ROSTO: PROCURANDO"
                             }
                         }
@@ -331,6 +396,31 @@ class MainActivity : ComponentActivity() {
                 cameraStarting = false
             }
         }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun loadMaskFromUri(uri: Uri) {
+        faceStatus.text = "CARREGANDO MODELO 3D..."
+        modelExecutor.execute {
+            try {
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("Não foi possível abrir o arquivo selecionado.")
+                runOnUiThread {
+                    try {
+                        mask3DView.loadGlb(bytes)
+                        maskOverlay.visibility = View.GONE
+                        mask3DView.visibility = View.VISIBLE
+                        faceStatus.text = "MÁSCARA 3D CARREGADA • EXPRESSÕES AUTOMÁTICAS"
+                    } catch (error: Throwable) {
+                        maskOverlay.visibility = View.VISIBLE
+                        faceStatus.text = "MODELO INVÁLIDO: " + (error.message ?: "falha ao carregar GLB")
+                    }
+                }
+            } catch (error: Throwable) {
+                runOnUiThread {
+                    faceStatus.text = "ERRO AO ABRIR MÁSCARA: " + (error.message ?: "arquivo indisponível")
+                }
+            }
+        }
     }
 
     private fun toggleMiniPreview() {

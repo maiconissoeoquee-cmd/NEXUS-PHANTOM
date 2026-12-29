@@ -1,54 +1,29 @@
 # NEXUS PHANTOM
 
-Android app prototype for a live cyber-mask camera preview and a local robotic voice monitor.
+Aplicativo Android para visualização de máscara cyber 3D rastreada pelo rosto e processamento de voz local.
 
-## Implemented in this repository
+## Recursos
+- Câmera frontal com CameraX e detecção facial local por ML Kit.
+- Renderização de GLB 3D pelo Filament, com materiais PBR, rig, blend shapes e animações do modelo.
+- Importação de phantom_mask.glb pelo seletor de arquivos; a seleção é memorizada pelo Android.
+- Piscadas, sorriso, algumas expressões e rotação da cabeça estimados pelas classificações faciais disponíveis no ML Kit.
+- Prévia mini/expandida e opção para ocultar a prévia.
+- PhantomVoice em PCM mono a 48 kHz, com deslocamento de pitch/formantes, EQ, modulação, saturação, compressão e limitador.
+- Perfis PHANTOM, CYBER e OVERLORD.
+- Sem permissão de Internet no Manifest.
 
-- Front-camera preview using CameraX.
-- On-device face detection using the bundled ML Kit face-detection model.
-- An opaque black cyber mask overlay with red eye slits and red circuit details.
-- Face-box smoothing to reduce visible jitter.
-- Expanded and mini preview sizes, plus a hide/show preview control.
-- Microphone capture and real-time local audio monitoring with low-pass filtering, amplitude modulation and soft saturation.
-- Voice-effect intensity slider.
-- Runtime camera and microphone permission prompts.
-- No network permission is declared; face detection is local to the device.
+## Importar a máscara 3D
+1. Baixe phantom_mask.glb para o aparelho.
+2. Abra NEXUS PHANTOM e toque em IMPORTAR MÁSCARA 3D (.GLB).
+3. Selecione phantom_mask.glb. O app guarda a autorização de leitura para próximas aberturas.
 
-## Important limits
+A demo HTML é independente e serve para visualizar o modelo no Chrome; não é necessária para o app Android.
 
-The voice processor currently captures the microphone and plays the modified signal back inside NEXUS PHANTOM. It does **not** install a virtual microphone or replace the microphone used by WhatsApp, Instagram, Discord, or other apps.
+## Rastreamento e limites
+O modelo contém 7 blend shapes e animações Blink, Serious, Smile, Laugh, Surprise, Anger e Demo. O app usa ML Kit para estimar piscadas, sorriso e pose da cabeça. Não recebe todos os coeficientes de um rastreador facial avançado. Raiva, surpresa e abertura da mandíbula são aproximações baseadas nos sinais disponíveis.
 
-The camera mask is currently rendered inside the PHANTOM camera preview. A normal third-party Android app cannot expose a system-wide virtual camera to arbitrary apps. Android system-camera access is reserved for privileged/system-signed apps. Therefore external-call video/audio injection is not claimed as implemented.
-
-The current mask is a 2D tracked faceplate, not a 3D model. It hides the detected face area in this app's preview; it is not yet a video export or call filter.
+## Voz e privacidade
+O processamento é reproduzido localmente pelo aplicativo. Não cria microfone virtual e não altera o áudio de WhatsApp, Instagram, Discord ou outros aplicativos. Use fones para evitar microfonia. Câmera e microfone são processados localmente.
 
 ## Build
-
-GitHub Actions builds a debug APK on every push to main and supports manual runs:
-
-1. Open the repository's Actions tab.
-2. Open the latest Android APK run.
-3. Download the nexus-phantom-debug artifact.
-4. Extract the ZIP and install app-debug.apk.
-
-The debug APK uses application ID com.nexus.phantom.debug.
-
-## Device permissions and use
-
-1. Install and open NEXUS PHANTOM.
-2. Grant camera access. The front camera preview starts while the app is open.
-3. Center the face in the preview; the black/red faceplate should track the detected face.
-4. Use MODO MINI to shrink the preview or OCULTAR PRÉVIA to hide it while the camera analysis remains active.
-5. Grant microphone access and tap TESTAR VOZ ROBÓTICA to hear the processed microphone locally.
-6. Use wired or Bluetooth headphones during voice testing to avoid acoustic feedback.
-
-## Compatibility
-
-- Minimum Android: API 23.
-- Target SDK: 35.
-- Designed to build with Java 17 and Gradle 8.11.1.
-- Physical-device validation is still required, especially for camera crop alignment and audio behavior on individual devices.
-
-## Privacy
-
-The app requests only camera and microphone permissions. It does not declare Internet access and does not upload camera or microphone data.
+GitHub Actions compila o APK de debug em cada push para main. O identificador do APK debug é com.nexus.phantom.debug. Compatibilidade declarada: Android 6.0 ou superior; teste físico ainda é necessário.

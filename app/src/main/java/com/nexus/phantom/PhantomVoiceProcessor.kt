@@ -1,35 +1,34 @@
 package com.nexus.phantom
-
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
-import android.media.AudioManager
-import android.media.AudioDeviceInfo
-import android.media.AudioRouting
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.sin
-import kotlin.math.tanh
 
-/**
- * Real-time local monitor. It captures the microphone and plays a processed
- * signal back through the phone's current audio output.
- *
- * This does not replace Android's microphone device for other applications.
- */
+/** Processamento de voz local. Não substitui o microfone de outros aplicativos. */
 class PhantomVoiceProcessor {
     @Volatile private var running = false
     @Volatile private var intensity = 0.72f
+    @Volatile private var profile = PhantomVoice.Profile.PHANTOM
+    @Volatile private var processor: PhantomVoice? = null
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var track: AudioTrack? = null
     private var worker: Thread? = null
 
     fun setIntensity(value: Int) {
-        intensity = (value.coerceIn(0, 100) / 100f)
+        intensity = value.coerceIn(0, 100) / 100f
+        processor?.setProfile(profile, intensity)
+    }
+
+    fun setProfile(value: String) {
+        profile = when (value.uppercase()) {
+            "CYBER" -> PhantomVoice.Profile.CYBER
+            "OVERLORD" -> PhantomVoice.Profile.OVERLORD
+            else -> PhantomVoice.Profile.PHANTOM
+        }
+        processor?.setProfile(profile, intensity)
     }
 
     @Synchronized
@@ -42,34 +41,17 @@ class PhantomVoiceProcessor {
             var echoCanceler: AcousticEchoCanceler? = null
             var noiseSuppressor: NoiseSuppressor? = null
             try {
-                val sampleRate = 22050
-                val minIn = AudioRecord.getMinBufferSize(
-                    sampleRate,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT
-                )
-                val minOut = AudioTrack.getMinBufferSize(
-                    sampleRate,
-                    AudioFormat.CHANNEL_OUT_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT
-                )
-                if (minIn <= 0 || minOut <= 0) {
-                    throw IllegalStateException("Formato de áudio não suportado neste aparelho.")
-                }
-                val bufferBytes = maxOf(minIn, minOut, 4096)
-
+                val sampleRate = 48000
+                val minIn = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                val minOut = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                if (minIn <= 0 || minOut <= 0) throw IllegalStateException("Áudio de 48 kHz não é suportado neste aparelho.")
+                val bufferBytes = maxOf(minIn, minOut, 8192)
                 localRecord = AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                    sampleRate,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    bufferBytes
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION, sampleRate,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufferBytes
                 )
-                if (localRecord.state != AudioRecord.STATE_INITIALIZED) {
-                    throw IllegalStateException("Não foi possível iniciar o microfone.")
-                }
+                if (localRecord.state != AudioRecord.STATE_INITIALIZED) throw IllegalStateException("Não foi possível iniciar o microfone.")
                 recorder = localRecord
-
                 if (AcousticEchoCanceler.isAvailable()) {
                     echoCanceler = AcousticEchoCanceler.create(localRecord.audioSessionId)
                     echoCanceler?.enabled = true
@@ -78,65 +60,30 @@ class PhantomVoiceProcessor {
                     noiseSuppressor = NoiseSuppressor.create(localRecord.audioSessionId)
                     noiseSuppressor?.enabled = true
                 }
-
-                val audioFormat = AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(sampleRate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build()
-                val audioAttributes = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-                localTrack = AudioTrack.Builder()
-                    .setAudioAttributes(audioAttributes)
-                    .setAudioFormat(audioFormat)
-                    .setTransferMode(AudioTrack.MODE_STREAM)
-                    .setBufferSizeInBytes(bufferBytes * 2)
-                    .build()
-                if (localTrack.state != AudioTrack.STATE_INITIALIZED) {
-                    throw IllegalStateException("Não foi possível iniciar a saída de áudio.")
-                }
+                val format = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(sampleRate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
+                val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+                localTrack = AudioTrack.Builder().setAudioAttributes(attributes).setAudioFormat(format)
+                    .setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(bufferBytes * 2).build()
+                if (localTrack.state != AudioTrack.STATE_INITIALIZED) throw IllegalStateException("Não foi possível iniciar a saída de áudio.")
                 track = localTrack
 
+                val dsp = PhantomVoice(sampleRate)
+                dsp.setProfile(profile, intensity)
+                processor = dsp
                 localRecord.startRecording()
                 localTrack.play()
                 onState(true, "PHANTOM VOICE ATIVO • USE FONES")
 
-                val input = ShortArray(512)
-                val output = ShortArray(512)
-                var lowPass = 0.0
-                var phase = 0.0
-                val phaseStep = 2.0 * PI * 72.0 / sampleRate
-
+                val buffer = ShortArray(1024)
                 while (running) {
-                    val count = localRecord.read(input, 0, input.size, AudioRecord.READ_BLOCKING)
-                    if (count <= 0) {
-                        if (count < 0) throw IllegalStateException("Falha ao capturar o microfone ($count).")
-                        continue
-                    }
-
-                    val amount = intensity.toDouble()
-                    for (i in 0 until count) {
-                        val dry = input[i].toDouble() / 32768.0
-                        lowPass += 0.24 * (dry - lowPass)
-
-                        // A low carrier, filtering and soft saturation create the
-                        // metallic/robotic character while keeping speech audible.
-                        val carrier = 0.78 + 0.22 * sin(phase)
-                        phase += phaseStep
-                        if (phase > 2.0 * PI) phase -= 2.0 * PI
-
-                        val drive = 1.0 + amount * 2.4
-                        val saturated = tanh(lowPass * drive) / tanh(drive)
-                        val robotic = saturated * carrier
-                        val mixed = dry * (1.0 - amount * 0.78) + robotic * (amount * 0.78)
-                        val limited = (mixed * 0.92).coerceIn(-1.0, 1.0)
-                        output[i] = (limited * 32767.0).toInt().toShort()
-                    }
-
-                    val written = localTrack.write(output, 0, count, AudioTrack.WRITE_BLOCKING)
-                    if (written < 0) throw IllegalStateException("Falha ao reproduzir áudio ($written).")
+                    val count = localRecord.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
+                    if (count < 0) throw IllegalStateException("Falha na captura do microfone (" + count + ").")
+                    if (count == 0) continue
+                    dsp.process(buffer, count)
+                    val written = localTrack.write(buffer, 0, count, AudioTrack.WRITE_BLOCKING)
+                    if (written < 0) throw IllegalStateException("Falha na saída de áudio (" + written + ").")
                 }
             } catch (error: Throwable) {
                 if (running) onState(false, error.message ?: "Erro no processamento de voz.")
@@ -152,12 +99,10 @@ class PhantomVoiceProcessor {
                 try { noiseSuppressor?.release() } catch (_: Throwable) {}
                 recorder = null
                 track = null
+                processor = null
                 onState(false, "PHANTOM VOICE DESATIVADO")
             }
-        }, "PhantomVoice").apply {
-            isDaemon = true
-            start()
-        }
+        }, "PhantomVoice-DSP").apply { isDaemon = true; start() }
     }
 
     @Synchronized
