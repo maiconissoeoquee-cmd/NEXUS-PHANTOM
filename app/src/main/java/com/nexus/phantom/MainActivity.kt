@@ -19,8 +19,9 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
-import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetector
@@ -29,8 +30,8 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
-    private val cameraRequest = 40
-    private val audioRequest = 41
+    private lateinit var cameraPermissionLauncher: ActivityResultLauncher<String>
+    private lateinit var audioPermissionLauncher: ActivityResultLauncher<String>
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val voiceProcessor = PhantomVoiceProcessor()
     private val faceDetector: FaceDetector by lazy {
@@ -65,6 +66,19 @@ class MainActivity : ComponentActivity() {
         window.statusBarColor = Color.rgb(8, 10, 13)
         window.navigationBarColor = Color.rgb(8, 10, 13)
         window.decorView.systemUiVisibility = 0
+
+        cameraPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) startCamera() else {
+                cameraStatus.text = "PERMISSÃO DE CÂMERA NEGADA"
+                faceStatus.text = "ATIVE A CÂMERA NAS CONFIGURAÇÕES DO APP"
+            }
+        }
+        audioPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) startVoice() else {
+                voiceStatus.text = "PERMISSÃO DE MICROFONE NEGADA"
+            }
+        }
+
         buildInterface()
     }
 
@@ -255,7 +269,7 @@ class MainActivity : ComponentActivity() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             startCamera()
         } else if (!cameraStarting) {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), cameraRequest)
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 
@@ -361,7 +375,7 @@ class MainActivity : ComponentActivity() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             startVoice()
         } else {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), audioRequest)
+            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
@@ -373,24 +387,6 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 voiceStatus.text = message
                 voiceButton.text = if (active) "DESLIGAR VOZ" else "TESTAR VOZ ROBÓTICA"
-            }
-        }
-    }
-
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == cameraRequest) {
-            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-                startCamera()
-            } else {
-                cameraStatus.text = "PERMISSÃO DE CÂMERA NEGADA"
-                faceStatus.text = "ATIVE A CÂMERA NAS CONFIGURAÇÕES DO APP"
-            }
-        } else if (requestCode == audioRequest) {
-            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-                startVoice()
-            } else {
-                voiceStatus.text = "PERMISSÃO DE MICROFONE NEGADA"
             }
         }
     }
