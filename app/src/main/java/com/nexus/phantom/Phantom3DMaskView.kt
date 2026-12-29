@@ -45,7 +45,6 @@ class Phantom3DMaskView(context: Context) : TextureView(context), Choreographer.
         try {
             val uiHelper = UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK).apply { isOpaque = false }
             val mv = ModelViewer(this, uiHelper = uiHelper)
-            mv.autoPlayAnimations = false
             mv.scene.skybox = null
             mv.view.blendMode = FilamentView.BlendMode.TRANSLUCENT
             mv.renderer.clearOptions = mv.renderer.clearOptions.apply {
@@ -176,7 +175,7 @@ class Phantom3DMaskView(context: Context) : TextureView(context), Choreographer.
                     val speed = if (i < 2 && targetMorphs[i] > smoothMorphs[i]) 0.70f else 0.35f
                     smoothMorphs[i] += (targetMorphs[i] - smoothMorphs[i]) * speed
                 }
-                renderables.setMorphWeights(morphInstance, smoothMorphs)
+                renderables.setMorphWeights(morphInstance, smoothMorphs, 0)
             }
         }
     }
