@@ -1,7 +1,7 @@
 package com.nexus.phantom
 
 import android.Manifest
-import android.app.Activity
+import androidx.activity.ComponentActivity
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Rect
@@ -28,7 +28,7 @@ import com.google.mlkit.vision.face.FaceDetectorOptions
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
     private val cameraRequest = 40
     private val audioRequest = 41
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
