@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.nexus.phantom"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.nexus.phantom"
